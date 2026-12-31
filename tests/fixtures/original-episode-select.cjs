@@ -1,0 +1,2 @@
+// Original verified bf29 player selection hook, SHA256 51a668435ecba3abb272a0f6344612fde18fd2c64dc74e4557e7b45abe14984f.
+module.exports = "oh=e=>{let{id:t}=r(),n=t===e,{player:i}=L(),{close:a}=Ao(),{setIsInitialLoadingState:o}=zn(),c=s(),{showTips:l}=zt();return{onClick:F(async()=>{if(n)return;if(i?.pause(),!e){l({tipsType:Wt.Video,errCode:y.NotFoundError});return}Aa();let{hls:t}=Bo(i);t&&t.stopLoad(),o(!0),c(`/video/${e}`,{replace:!0}),a?.()})}}";

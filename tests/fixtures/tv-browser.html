@@ -1,0 +1,959 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><title>TV navigation fixture</title>
+<style>
+body { margin:0; background:#182030; color:white; font:18px Arial; }
+[hidden] { display:none !important; }
+nav { position:fixed; top:100px; left:16px; width:140px; display:grid; gap:20px; }
+nav a { display:block; height:40px; color:white; }
+main { margin-left:190px; padding:40px 30px 120px; }
+.media-row { display:grid; grid-template-columns:repeat(3,180px); gap:24px; margin:24px 0 40px; }
+.card-root { position:relative; width:180px; height:180px; background:#355070; }
+.poster-box { height:140px; } .card-root > a { display:block; height:40px; }
+.hover-actions { position:absolute; inset:40px 5px 40px; display:flex; gap:10px; }
+.cursor-pointer { cursor:pointer; } a { color:inherit; }
+button,input { font:inherit; padding:12px; margin:4px; }
+.actions { display:flex; margin-bottom:30px; }
+.semi-button-primary { min-width:150px; }
+.grid { display:grid; grid-template-columns:repeat(4,100px); gap:12px; width:450px; }
+.grid button { margin:0; padding:0; } .grid a { display:block; padding:18px; }
+.dialog { position:fixed; inset:140px 200px; background:#29405c; padding:25px; z-index:300; }
+video { position:fixed; inset:0; width:100%; height:100%; background:black; }
+.player-buttons { position:fixed; top:10px; left:10px; }
+#original-popover { font-family:"PingFang SC", "Microsoft YaHei", Roboto, "Helvetica Neue", Helvetica, Tahoma, Arial, sans-serif; }
+#original-popover .box-border { box-sizing:border-box; }
+#native-episode-canvas .flex { display:flex; }
+#native-episode-canvas .flex-col { flex-direction:column; }
+#native-episode-canvas .flex-1 { flex:1 1 0%; }
+#native-episode-canvas .gap-1 { gap:4px; }
+#native-episode-canvas .overflow-hidden { overflow:hidden; }
+#native-episode-canvas .shrink-0 { flex-shrink:0; }
+#native-episode-canvas .h-full { height:100%; }
+#native-episode-canvas .w-40 { width:160px; }
+#native-episode-canvas .size-full { width:100%; height:100%; }
+#native-episode-canvas .object-cover { object-fit:cover; }
+#native-episode-canvas .m-0 { margin:0; }
+#native-episode-canvas .text-sm { font-size:14px; line-height:20px; }
+#native-episode-canvas .text-xs { font-size:12px; line-height:16px; }
+#native-episode-canvas .line-clamp-2 { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+#native-skip-panel { width:100%; padding:12px; box-sizing:border-box; }
+#native-skip-panel .flex { display:flex; }
+#native-skip-panel .flex-col { flex-direction:column; }
+#native-skip-panel .items-center { align-items:center; }
+#native-skip-panel .justify-between { justify-content:space-between; }
+#native-skip-panel .w-full { width:100%; }
+#native-skip-panel .flex-1 { flex:1; }
+#native-skip-panel .gap-1 { gap:4px; }
+#native-skip-panel .gap-2 { gap:8px; }
+#native-skip-panel .gap-8 { gap:24px; }
+#native-skip-panel p { margin:0; }
+#native-skip-panel form { margin:0 10px; }
+#native-skip-panel input[type=time] { width:100px; padding:6px; }
+#native-skip-panel [data-slot=slider] { display:flex; position:relative; width:100%; height:24px; }
+#native-skip-panel [data-slot=slider-track] { position:absolute; top:10px; width:100%; height:4px; background:#566; }
+#native-skip-panel [data-slot=slider-thumb] { display:block; width:18px; height:18px; margin-top:3px; background:white; border-radius:50%; }
+.real-settings-source .flex { display:flex; }
+.real-settings-source .flex-col { flex-direction:column; }
+.real-settings-source .flex-1 { flex:1; }
+.real-settings-source .items-center { align-items:center; }
+.real-settings-source .justify-between { justify-content:space-between; }
+.real-settings-source .w-full { width:100%; }
+.real-settings-source .gap-1 { gap:4px; }
+.real-settings-source .gap-2 { gap:8px; }
+.real-settings-source .p-2 { padding:8px; }
+.real-settings-source .ms-container { overflow:auto; }
+.real-settings-source p { margin:0; }
+.real-settings-source .group { box-sizing:border-box; min-height:42px; padding:6px 12px; }
+.real-settings-source [class~="h-[52px]"] { height:52px; }
+.real-settings-source .semi-switch { position:relative; width:40px; height:24px; border-radius:12px; background:#555; }
+.real-settings-source .semi-switch input { position:absolute; inset:0; width:100%; height:100%; margin:0; padding:0; }
+.real-settings-source .semi-switch-checked { background:#3679e4; }
+</style></head><body><div id="fixture"></div>
+<script>
+window.counts = { details:0, hover:0, favorite:0, watched:0, episode:0, filter:0, synopsis:0, actor:0, version:0, subtitle:0, range:0 };
+window.legacyPlaybackDialogs = 0;
+new MutationObserver(records => {
+    for (const record of records) {
+        for (const node of record.addedNodes) {
+            if (node instanceof Element && (node.matches('[aria-label="播放控制"]') || node.querySelector('[aria-label="播放控制"]'))) {
+                window.legacyPlaybackDialogs++;
+            }
+        }
+    }
+}).observe(document.body, { childList:true, subtree:true });
+const root = document.querySelector('#fixture');
+const episodePoster = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aT1kAAAAASUVORK5CYII=';
+function episodeCardContents(episode, active) {
+    const title = String(episode).padStart(2,'0')+'. 重逢';
+    return '<div class="relative flex h-full w-40 shrink-0 overflow-hidden rounded-lg"><img class="size-full object-cover" src="'+episodePoster+'"></div><div class="flex flex-1 flex-col gap-1 overflow-hidden"><h3 class="m-0 line-clamp-2 break-words text-sm font-[600] leading-sm '+(active?'!text-[var(--semi-color-primary)]':'')+'" title="'+title+'">'+title+'</h3><p class="m-0 text-xs leading-xs">44 分钟 15 秒</p></div>';
+}
+function card(id) {
+    return '<div class="card-root group" data-id="details" id="'+id+'"><div class="poster-box"><a href="/v/movie/'+id+'" tabindex="0">poster</a><div class="hover-actions"><div data-id="play" role="button" class="play-mask__btn--play cursor-pointer" onclick="counts.hover++">play</div><div title="收藏"><div class="group/icon-box cursor-pointer" onclick="counts.favorite++">收藏</div></div><div title="已看"><div class="group/icon-box cursor-pointer" onclick="counts.watched++">已看</div></div><div class="group/icon-box cursor-pointer" data-id="dropdown" onclick="toggleCardMenu()">更多</div></div></div><a href="/v/movie/'+id+'" onclick="event.preventDefault();counts.details++;openRoute(\'/v/movie/'+id+'\',\'detail\')">影片 '+id+'</a></div>';
+}
+// The source keeps the same popper and changes only its React-owned page body.
+function renderRealSettingsSource(popover, page, persistentAdapter=null) {
+    const state=window.settingsFixture;
+    const skipState=window.skipFixture;
+    const committed=()=>persistentAdapter?.dispatchEvent(new Event('fntv-settings-state',{bubbles:true}));
+    const header=title=>'<div class="border-0 border-b border-solid border-[var(--semi-color-border-modal)] pb-3.5 pl-1.5 pr-2 pt-1.5 '+(page==='home'?'cursor-pointer':'!cursor-default')+'"><div class="flex items-center">'+title+'</div></div>';
+    const row=(id,title,detail='')=>'<div id="'+id+'" class="group flex items-center justify-between rounded-[6px] py-1.5 pl-3 pr-2 hover:bg-[var(--semi-color-fill-1)] cursor-pointer"><div class="flex-1"><div class="flex items-center justify-between text-base leading-base"><div>'+title+'</div><div class="text-xs leading-xs">'+detail+'</div></div></div></div>';
+    const toggle=(id,checked)=>'<div class="semi-switch '+(checked?'semi-switch-checked':'')+'"><div class="semi-switch-knob" aria-hidden="true"></div><input id="'+id+'" type="checkbox" class="semi-switch-native-control" role="switch" aria-checked="'+checked+'" aria-disabled="false" '+(checked?'checked':'')+'></div>';
+    let body='';
+    if(page==='home') {
+        body=header('<div class="group flex w-full justify-between"><div>设置</div><div><span>高级</span></div></div>')+
+            '<div class="group flex items-center justify-between rounded-[6px] py-1.5 pl-3 pr-2"><div class="flex-1"><div class="flex items-center justify-between text-base leading-base"><div>自动连播</div>'+toggle('real-autoplay',state.autoplay)+'</div></div></div>'+
+            row('real-skip-entry','跳过片头/片尾','已设置片头片尾')+row('real-ratio-entry','画面比例',state.ratio)+row('real-audio-entry','音频','中文 aac stereo');
+    } else if(page==='ratio') {
+        body=header('画面比例')+['默认','4:3','16:9','21:9'].map((value,index)=>row('real-ratio-'+index,'<div class="'+(value===state.ratio?'font-[600] text-[var(--semi-color-primary)]':'')+'">'+value+'</div>')).join('');
+    } else if(page==='audio') {
+        body='<div class="flex min-h-0 flex-col max-h-[426px]">'+header('音频')+'<div class="box-border min-h-0 flex-1 pt-2"><div class="ms-container size-full"><div class="ms-track-box ms-theme-light"></div><div class="flex w-full flex-col">'+
+            ['中文','日语'].map((value,index)=>row('real-audio-'+index,'<div class="max-w-[344px] flex flex-col"><div class="'+(index===state.audio?'font-[600] text-[var(--semi-color-primary)]':'')+'">'+value+'</div><div>aac stereo</div></div>')).join('')+'</div></div></div></div>';
+    } else if(page==='advanced') {
+        body='<div class="flex w-full flex-col" style="min-height:210px">'+header('高级设置')+'<div class="mt-2 flex w-full flex-col gap-2">'+
+            [['HEVC 转为 H.264','播放有声音无画面时可尝试开启'],['色调强制映射为 SDR','画面偏暗时可尝试开启，适用于不支持 HDR 的设备']].map((values,index)=>
+                '<div id="real-advanced-row-'+index+'" class="box-border flex h-[52px] w-full items-center justify-between px-2 py-1.5"><div class="flex flex-col gap-1"><p class="semi-typography semi-typography-paragraph semi-typography-secondary semi-typography-normal"><strong>'+values[0]+'</strong></p><p class="semi-typography semi-typography-paragraph semi-typography-tertiary semi-typography-small semi-typography-normal">'+values[1]+'</p></div><div class="inline-flex" tabindex="0" data-popupid="real-advanced-hint-'+index+'">'+toggle('real-advanced-'+index,state.advanced[index])+'</div></div>').join('')+'</div></div>';
+    } else {
+        const timeRow=kind=>'<div class="flex w-full flex-col"><div class="flex w-full items-center justify-between"><div class="flex h-7 items-center gap-2.5"><span class="semi-typography">'+(kind==='opening'?'片头':'片尾')+'时长</span><form><div class="semi-input-wrapper trim-ui__player--skip-time-input !w-[50px]"><input id="real-'+kind+'-time" class="semi-input" name="time" type="time" min="00:00" max="10:00"></div></form></div><span class="cursor-pointer text-xs" id="real-'+kind+'-current">设为当前'+(kind==='opening'?'已播放':'剩余')+'时长</span></div><div class="my-1 flex h-5 w-full items-center"><span data-slot="slider" data-orientation="horizontal"><span data-slot="slider-thumb" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="600"></span></span></div></div>';
+        body=header('<div class="flex w-full items-center justify-between"><div class="flex flex-col gap-1"><p class="semi-typography">跳过片头/片尾</p><p>应用于 原始剧集 · 第 2 季</p></div><button id="real-skip-reset" class="semi-button">重置</button></div>')+
+            row('real-skip-times','<div class="flex w-full flex-col gap-8">'+timeRow('opening')+timeRow('ending')+'</div>');
+    }
+    const previous=popover.querySelector(':scope > .real-settings-source');
+    const reuseOuter=window.stressFixture?.reuseSettingsOuter&&previous;
+    const source=reuseOuter?previous:document.createElement('div');
+    if(persistentAdapter) {
+        source.className='flex flex-col gap-2 p-2 text-white';
+        source.innerHTML=body;
+        popover.append(source);
+    } else if(reuseOuter) source.querySelector('div.flex.flex-col.gap-2.p-2.text-white').innerHTML=body;
+    else {
+        source.className='real-settings-source max-h-[442px] w-[400px]';
+        source.innerHTML='<div class="ms-container max-h-[442px]"><div class="ms-track-box ms-theme-light"></div><div class="flex flex-col gap-2 p-2 text-white">'+body+'</div></div>';
+        if(previous) previous.replaceWith(source); else popover.prepend(source);
+    }
+    popover.dataset.fixturePage=page;
+    if(window.stressFixture)window.stressFixture.events.push({kind:'settings-page',page,retainedOuter:Boolean(reuseOuter),at:performance.now()});
+    state.pages.push(page);
+    const omittedHomeEntries=window.stressFixture?.omitSettingsHomeEntries??[];
+    if(page==='home') {
+        if(omittedHomeEntries.includes('audio'))source.querySelector('#real-audio-entry')?.remove();
+        if(omittedHomeEntries.includes('advanced'))source.querySelector('.border-b')?.classList.remove('cursor-pointer');
+    }
+    const enter=next=>{
+        state.entries[next]++;
+        if(persistentAdapter) {
+            persistentAdapter.dispatchEvent(new CustomEvent('fntv-settings-navigate',{detail:next==='skip'?'auto':next}));
+            return;
+        }
+        if(window.stressFixture&&!window.stressFixture.settingsSynchronousPageCommit) {
+            const generation=++window.stressFixture.pageGeneration;
+            const timer=setTimeout(()=>{
+                if(popover.isConnected&&generation===window.stressFixture?.pageGeneration)renderRealSettingsSource(popover,next);
+            },window.stressFixture.pageDelay);
+            window.stressFixture.timers.add(timer);
+        } else renderRealSettingsSource(popover,next);
+    };
+    if(page==='home') {
+        if(!omittedHomeEntries.includes('advanced'))source.querySelector('.border-b > .flex').onclick=()=>enter('advanced');
+        for(const next of ['skip','ratio','audio']) {
+            const entry=source.querySelector('#real-'+next+'-entry');
+            if(entry)entry.onclick=()=>enter(next);
+        }
+        source.querySelector('#real-autoplay').onclick=event=>{state.autoplay=event.target.checked;state.autoplayClicks++;event.target.setAttribute('aria-checked',String(state.autoplay));committed();};
+    } else if(page==='ratio'||page==='audio') {
+        const values=page==='ratio'?['默认','4:3','16:9','21:9']:['中文','日语'];
+        values.forEach((value,index)=>source.querySelector('#real-'+page+'-'+index).onclick=()=>{
+            state[page]=page==='ratio'?value:index;state.selections[page]++;
+            if(persistentAdapter) {
+                values.forEach((_,position)=>{
+                    const text=source.querySelector('#real-'+page+'-'+position+' .flex-1 > .flex > div > div')??source.querySelector('#real-'+page+'-'+position+' .flex-1 > .flex > div');
+                    text.classList.toggle('font-[600]',position===index);
+                    text.classList.toggle('text-[var(--semi-color-primary)]',position===index);
+                });
+                committed();
+            } else renderRealSettingsSource(popover,page);
+        });
+    } else if(page==='advanced') {
+        for(const index of [0,1])source.querySelector('#real-advanced-'+index).onclick=event=>{
+            state.advanced[index]=event.target.checked;state.selections.advanced++;event.target.setAttribute('aria-checked',String(event.target.checked));committed();
+        };
+    } else {
+        const format=seconds=>String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
+        for(const kind of ['opening','ending']) {
+            const input=source.querySelector('#real-'+kind+'-time');
+            input.value=format(skipState['skip_'+kind]);
+            input.addEventListener('focusout',event=>{
+                const values=event.target.value.split(':').map(Number);skipState['skip_'+kind]=values[0]*60+values[1];state.skipSaves++;committed();
+                if(persistentAdapter)setTimeout(()=>{
+                    if(!persistentAdapter.isConnected)return;
+                    const toast=document.createElement('div');toast.setAttribute('role','alert');
+                    toast.className='semi-toast semi-toast-success';toast.textContent='设置成功';
+                    document.body.append(toast);setTimeout(()=>toast.remove(),80);
+                },20);
+            });
+        }
+        source.querySelector('#real-skip-reset').onclick=()=>{
+            skipState.skip_opening=0;skipState.skip_ending=0;state.skipSaves++;
+            if(persistentAdapter) {
+                for(const input of source.querySelectorAll('input[type=time]'))input.value='00:00';
+                committed();
+            } else renderRealSettingsSource(popover,'skip');
+        };
+    }
+}
+function renderPersistentSettingsSource(popover) {
+    const adapter=document.createElement('div');
+    adapter.className='real-settings-source max-h-[442px] w-[400px]';
+    adapter.dataset.fntvSettingsNativeAdapter='1';
+    const scroller=document.createElement('div');
+    scroller.className='ms-container max-h-[442px]';
+    adapter.append(scroller);
+    for(const key of ['home','ratio','audio','advanced','auto']) {
+        const page=document.createElement('div');
+        page.dataset.fntvSettingsNativePage=key;
+        page.hidden=key!=='home';
+        page.style.display=key==='home'?'contents':'none';
+        scroller.append(page);
+        renderRealSettingsSource(page,key==='auto'?'skip':key,adapter);
+    }
+    const navigate=event=>{
+        const key=event.detail;
+        if(!Array.from(scroller.children).some(page=>page.dataset.fntvSettingsNativePage===key))return;
+        for(const page of scroller.children) {
+            const active=page.dataset.fntvSettingsNativePage===key;
+            page.hidden=!active;
+            page.style.display=active?'contents':'none';
+        }
+        popover.dataset.fixturePage=key==='auto'?'skip':key;
+        window.stressFixture?.events.push({kind:'settings-native-page',page:key,at:performance.now()});
+        adapter.dispatchEvent(new Event('fntv-settings-state',{bubbles:true}));
+    };
+    adapter.addEventListener('fntv-settings-navigate',navigate);
+    popover.dataset.fixturePage='home';
+    popover.append(adapter);
+}
+function renderStressQualitySource(popover, advanced=false, persistentAdapter=null) {
+    const row=(id,label)=>'<div id="'+id+'" class="group flex items-center justify-between rounded-[6px] py-1.5 pl-3 pr-2 hover:bg-[var(--semi-color-fill-1)] cursor-pointer"><div class="flex-1"><div class="flex items-center justify-between text-base leading-base"><div>'+label+'</div></div></div></div>';
+    const title=advanced?'自定义视频质量':'视频质量';
+    const header='<div class="border-0 border-b border-solid border-[var(--semi-color-border-modal)] pb-3.5 pl-1.5 pr-2 pt-1.5 '+(advanced?'!cursor-default':'cursor-pointer')+'"><div class="flex items-center"><div class="group flex w-full justify-between"><div>'+title+'</div><div>'+(advanced?'480p 589Kbps - 原画':'自定义')+'</div></div></div></div>';
+    const choices=advanced?'<div class="flex justify-between gap-2"><div class="flex w-32 shrink-0 flex-col gap-2">'+row('stress-quality-resolution','480p')+row('stress-quality-resolution-low','360p')+'</div><div class="flex flex-1 flex-col gap-2 overflow-hidden">'+row('stress-quality-bitrate','589Kbps - 原画')+'</div></div>':row('stress-quality-original','原画')+row('stress-quality-low','360p')+row('stress-quality-auto','自动');
+    const source=document.createElement('div');source.className='real-settings-source w-[320px]';
+    source.innerHTML='<div class="ms-container h-full"><div class="ms-track-box ms-theme-light"></div><div class="flex flex-col gap-2 p-2 text-white">'+header+choices+'</div></div>';
+    for(const option of source.querySelectorAll('[id^="stress-quality-"]')) {
+        const selected=[window.stressFixture.selectedQuality,window.stressFixture.selectedQualityBitrate].includes(option.textContent.trim());
+        if(selected)option.querySelector('.text-base > div').classList.add('font-[600]');
+    }
+    const previous=popover.querySelector(':scope > .real-settings-source');
+    if(previous)previous.replaceWith(source);else popover.prepend(source);
+    popover.dataset.fixturePage=advanced?'quality-advanced':'quality-routine';
+    if(!advanced)source.querySelector('.border-b > .flex').onclick=()=>{
+        if(persistentAdapter) {
+            persistentAdapter.dispatchEvent(new CustomEvent('fntv-quality-navigate',{detail:'advanced'}));
+            return;
+        }
+        const timer=setTimeout(()=>{if(popover.isConnected)renderStressQualitySource(popover,true);},window.stressFixture.pageDelay);
+        window.stressFixture.timers.add(timer);
+    };
+    for(const option of source.querySelectorAll('[id^="stress-quality-"]'))option.onclick=()=>{
+        if(option.id.startsWith('stress-quality-resolution')) {
+            counts.playerQualityResolution++;
+            window.stressFixture.resolution=option.textContent.trim();
+            return;
+        }
+        counts.playerQuality++;
+        if(persistentAdapter) {
+            for(const selected of persistentAdapter.querySelectorAll('[class~="font-[600]"]'))selected.classList.remove('font-[600]');
+            option.querySelector('.text-base > div')?.classList.add('font-[600]');
+            persistentAdapter.dispatchEvent(new Event('fntv-quality-state',{bubbles:true}));
+        }
+        window.stressFixture.closeSource();
+    };
+}
+function renderPersistentQualitySource(popover) {
+    const adapter=document.createElement('div');
+    adapter.dataset.fntvQualityNativeAdapter='1';
+    adapter.dataset.fntvQualityNativeCanAdvanced='true';
+    adapter.dataset.fntvQualityNativeAnalyzing='false';
+    for(const key of ['routine','advanced']) {
+        const page=document.createElement('div');
+        page.dataset.fntvQualityNativePage=key;
+        page.hidden=key!=='routine';
+        page.style.display=key==='routine'?'contents':'none';
+        adapter.append(page);
+        renderStressQualitySource(page,key==='advanced',adapter);
+    }
+    adapter.addEventListener('fntv-quality-navigate',event=>{
+        if(!['routine','advanced'].includes(event.detail))return;
+        for(const page of adapter.children) {
+            page.hidden=page.dataset.fntvQualityNativePage!==event.detail;
+            page.style.display=page.hidden?'none':'contents';
+        }
+        popover.dataset.fixturePage='quality-'+event.detail;
+        adapter.dispatchEvent(new Event('fntv-quality-state',{bubbles:true}));
+    });
+    popover.dataset.fixturePage='quality-routine';
+    popover.append(adapter);
+}
+function renderStressSubtitleSource(popover) {
+    popover.innerHTML='<div class="real-settings-source box-border max-h-[360px] w-[314px] cursor-default p-2"><div class="box-border flex size-full flex-col py-1 relative"><div class="box-border flex h-[34px] w-full items-center justify-between px-1.5"><h3 class="flex shrink-0">字幕</h3><div class="flex h-full flex-1 items-center justify-end gap-2 overflow-hidden"><button disabled aria-disabled="true" class="semi-button"><span class="semi-button-content">调整</span></button><button class="semi-button"><span class="semi-button-content">添加</span></button></div></div><div class="h-[calc(100%-40px)]"><div id="stress-subtitle-row" class="box-border cursor-pointer px-3 rounded-[6px]" style="height:60px"><div class="flex size-full items-center">简体中文</div><span>字幕元数据</span></div></div></div></div>';
+    popover.querySelector('#stress-subtitle-row > .flex').onclick=()=>{counts.playerSubtitle++;};
+    popover.dataset.fixturePage='subtitle';
+}
+function renderPersistentSubtitleSource(popover) {
+    const adapter=document.createElement('div');
+    adapter.dataset.fntvTrackNativeAdapter='1';
+    adapter.dataset.fntvTrackPage='select';
+    adapter.dataset.fntvTrackAdjustable='false';
+    for(const key of ['select','adjust']) {
+        const page=document.createElement('div');
+        page.dataset.fntvTrackNativePage=key;
+        page.hidden=key!=='select';
+        page.style.display=key==='select'?'contents':'none';
+        if(key==='select')renderStressSubtitleSource(page);
+        else page.innerHTML='<div class="trim-ui__player--slider-group"></div><button disabled>重置</button>';
+        adapter.append(page);
+    }
+    adapter.addEventListener('fntv-track-navigate',event=>{
+        if(!['select','adjust'].includes(event.detail))return;
+        adapter.dataset.fntvTrackPage=event.detail;
+        for(const page of adapter.children) {
+            page.hidden=page.dataset.fntvTrackNativePage!==event.detail;
+            page.style.display=page.hidden?'none':'contents';
+        }
+        adapter.dispatchEvent(new Event('fntv-track-state',{bubbles:true}));
+    });
+    popover.append(adapter);
+}
+function renderControlledEpisodesSource(popover) {
+    let mode='cards';
+    popover.innerHTML='<div style="height:100%;width:100%;display:flex;flex-direction:column"><div class="flex h-[50px] w-full items-center justify-between gap-4 box-border p-4" style="display:flex;align-items:center;justify-content:space-between;height:50px;flex:none"><span class="semi-typography">原始剧集 · 第二季</span><div title="切换为列表视图"><div class="cursor-pointer"><svg width="20" height="20"></svg><svg width="20" height="20"></svg></div></div></div><div class="box-border flex overflow-hidden flex-1 flex-col" style="position:relative;flex:1;min-height:0;width:100%"><div class="ms-container size-full" style="position:relative;height:100%;width:100%;overflow-y:auto;overflow-x:hidden"><div id="controlled-episode-canvas"></div></div></div></div>';
+    const switchHost=popover.querySelector('[title]');
+    const canvas=popover.querySelector('#controlled-episode-canvas');
+    const render=()=>{
+        switchHost.title=mode==='cards'?'切换为列表视图':'切换为卡片视图';
+        canvas.replaceChildren();
+        canvas.style.position='relative';
+        canvas.style.height=mode==='numbers'?'140px':'3240px';
+        canvas.dataset.fntvEpisodeGridColumns=mode==='numbers'?'15':'1';
+        canvas.dataset.fntvEpisodeGridCount='30';
+        canvas.dataset.fntvEpisodeGridRowHeight='70';
+        for(let episode=1;episode<=30;episode++) {
+            const card=document.createElement(mode==='cards'?'div':'button');
+            card.id='controlled-ep-'+episode;
+            if(mode==='cards') {
+                const row=document.createElement('div');
+                row.style.cssText='position:absolute;left:0;top:0;width:100%;height:108px;transform:translateY('+((episode-1)*108)+'px)';
+                card.className='flex h-[108px] w-full justify-between gap-3 box-border px-4 py-2 '+(episode===8?'cursor-default':'cursor-pointer');
+                card.style.cssText='height:108px;width:100%';
+                card.innerHTML=episodeCardContents(episode,episode===8);
+                row.append(card);canvas.append(row);
+            } else {
+                card.className='!size-[52px] cursor-pointer';
+                card.textContent=String(episode).padStart(2,'0');
+                card.style.cssText='width:52px;height:52px;margin:0;padding:0';
+                if((episode-1)%15===0) {
+                    const row=document.createElement('div');
+                    row.style.cssText='position:absolute;left:0;top:0;width:100%;height:70px;display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:8px;transform:translateY('+Math.floor((episode-1)/15)*70+'px)';
+                    canvas.append(row);
+                }
+                const wrapper=document.createElement('div');
+                wrapper.dataset.fntvEpisodeIndex=String(episode-1);
+                wrapper.dataset.fntvEpisodeCurrent=String(episode===8);
+                wrapper.append(card);canvas.lastElementChild.append(wrapper);
+            }
+            card.onclick=()=>{counts.playerEpisode++;counts.playerEpisodeIds.push(card.id);};
+        }
+    };
+    switchHost.firstElementChild.onclick=()=>{mode=mode==='cards'?'numbers':'cards';render();};
+    render();
+}
+window.toggleCardMenu = function() {
+    const existing=document.querySelector('#card-menu');
+    if (existing) { existing.remove(); return; }
+    const menu=document.createElement('div');menu.id='card-menu';menu.className='dialog';menu.setAttribute('role','menu');
+    menu.innerHTML='<button>影片信息</button>';root.append(menu);
+};
+window.openRoute = function(route, view) { history.pushState({},'',route); mount(view); };
+window.mount = function(view) {
+    window.clearPlayerFixture?.();
+    window.clearPlayerFixture=undefined;
+    window.replaceSkipInputFixture=undefined;
+    window.clearHeaderSearchFixture?.();
+    window.clearHeaderSearchFixture=undefined;
+    if (view === 'home') {
+        root.innerHTML='<nav><a class="group h-10" id="nav-home" href="/v/" aria-current="page">首页</a><a class="group h-10" id="nav-favorite" href="/v/favorite">收藏</a></nav><main><input type="search" id="search" placeholder="搜索"><button id="filter" aria-label="筛选">筛选</button><div class="media-row">'+['a','b','c'].map(card).join('')+'</div><div class="media-row">'+['d','e','f'].map(card).join('')+'</div></main>';
+        document.querySelector('#filter').onclick=()=>{
+            counts.filter++;
+            const panel=document.createElement('div');panel.className='dialog origin-[top_center]';
+            panel.innerHTML='<div class="cursor-pointer px-3 text-sm leading-sm">全部</div><div class="cursor-pointer px-3 text-sm leading-sm">电影</div><div class="cursor-pointer" id="collapse">收起筛选</div>';
+            panel.querySelector('#collapse').onclick=()=>panel.remove();root.append(panel);
+        };
+    } else if (view === 'header-search' || view === 'header-search-open') {
+        mount('home');
+        document.querySelector('#search').remove();
+        document.querySelector('#filter').remove();
+        document.querySelector('main').style.paddingTop='150px';
+        counts.headerSearch=0;
+        counts.headerSearchValues=[];
+        counts.headerSearchChanges=[];
+        counts.headerSearchClosed=0;
+        counts.headerSearchSubmitted=0;
+        window.fixtureSearchDelay=300;
+        const header=document.createElement('div');
+        header.id='source-header';
+        header.className='relative z-20 flex items-center justify-between px-11 py-5';
+        header.style.cssText='position:fixed;top:20px;left:190px;right:30px;height:60px;display:flex;align-items:center;justify-content:space-between';
+        header.innerHTML='<span>首页</span><div style="display:flex;align-items:center;gap:16px"><div id="header-search-slot"></div><button id="header-search-trigger" style="width:50px;height:50px;padding:10px;margin:0"><svg width="24" height="24"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14m5 12 4 4"></path></svg></button></div>';
+        root.prepend(header);
+        const openHeaderSearch=()=>{
+            const slot=header.querySelector('#header-search-slot');
+            if(slot.firstElementChild || !header.isConnected)return;
+            slot.innerHTML='<div class="relative h-10 max-w-[475px]" style="width:400px;height:40px"><div class="overflow-hidden !rounded-full border-2 border-solid"><div class="semi-input-wrapper semi-input-wrapper-default" style="display:flex;height:38px"><span class="semi-input-prefix"><span class="mx-2 size-5 cursor-pointer pr-tight">⌕</span></span><input id="header-search-input" class="semi-input semi-input-default" type="text" placeholder="搜索影视、演员" style="width:330px;height:34px;box-sizing:border-box"></div></div></div>';
+            const input=slot.querySelector('input');
+            input.addEventListener('input',()=>{
+                counts.headerSearchValues.push(input.value);
+                let results=slot.querySelector('[data-header-search-overlay]');
+                if(!input.value){results?.remove();return;}
+                if(!results){
+                    results=document.createElement('div');
+                    results.dataset.headerSearchOverlay='true';
+                    results.style.cssText='position:absolute;top:65px;right:0;width:475px;background:#29405c;padding:12px';
+                    results.innerHTML='<div id="header-search-result" class="flex cursor-pointer gap-3 rounded-[12px] p-1" style="height:80px">搜索结果</div>';
+                    slot.firstElementChild.append(results);
+                }
+            });
+            input.addEventListener('change',()=>counts.headerSearchChanges.push(input.value));
+            input.addEventListener('keydown',event=>{if(event.key==='Enter')counts.headerSearchSubmitted++;});
+            input.focus();
+        };
+        header.querySelector('#header-search-trigger').onclick=()=>{
+            counts.headerSearch++;
+            setTimeout(openHeaderSearch,window.fixtureSearchDelay);
+        };
+        const clickaway=event=>{
+            if(header.contains(event.target))return;
+            const slot=header.querySelector('#header-search-slot');
+            if(slot.firstElementChild){slot.replaceChildren();counts.headerSearchClosed++;}
+        };
+        const escapeSearch=event=>{
+            if(event.key!=='Escape')return;
+            const slot=header.querySelector('#header-search-slot');
+            if(slot.firstElementChild){slot.replaceChildren();counts.headerSearchClosed++;}
+        };
+        document.addEventListener('click',clickaway);
+        document.addEventListener('keydown',escapeSearch);
+        window.clearHeaderSearchFixture=()=>{
+            document.removeEventListener('click',clickaway);
+            document.removeEventListener('keydown',escapeSearch);
+        };
+        if(view==='header-search-open')openHeaderSearch();
+    } else if (view === 'detail') {
+        root.innerHTML='<main><div class="cursor-pointer" id="metadata">2026 / 1080p / 标签</div><div class="actions"><button id="play" class="semi-button-primary">继续播放</button><button id="favorite" onclick="counts.favorite++">收藏</button><button id="watched" onclick="counts.watched++">已看</button><button id="extra" aria-label="更多">更多</button></div><div class="grid">'+[1,2,3,4].map(n=>'<button id="ep-'+n+'"><span class="semi-button-content"><a href="/v/tv/episode/'+n+'" onclick="event.preventDefault();counts.episode++">'+n+'</a></span></button>').join('')+'</div></main>';
+    } else if (view === 'search') {
+        root.innerHTML='<main><input type="search" id="search" placeholder="搜索"></main><div class="dialog" data-header-search-overlay><div id="result" class="flex cursor-pointer gap-3 rounded-[12px] p-1" style="width:300px;height:100px"><div class="cursor-pointer">海报</div><div class="cursor-pointer">搜索结果</div></div></div>';
+    } else if (view === 'season') {
+        mount('detail');
+        const tabs=document.createElement('div');tabs.className='mb-3 box-border flex w-full items-start justify-between gap-7 px-11';tabs.style.cssText='display:flex;gap:20px;margin-bottom:30px';
+        tabs.innerHTML='<button id="season-select" class="!rounded-full"><span class="semi-button-content"><div class="flex items-center"><span>第一季</span><svg class="-rotate-90" width="10" height="10"></svg></div></span></button><div class="mt-1.5 flex flex-1 flex-wrap gap-3 overflow-hidden" style="display:flex;gap:20px;margin-top:8px"><div class="h-[22px] cursor-pointer text-base leading-base" id="season-1" onclick="counts.range++" style="width:100px;height:30px"><span>1 - 30</span></div><div class="h-[22px] cursor-pointer text-base leading-base" id="season-2" style="width:100px;height:30px"><span>31 - 60</span></div></div><div title="切换为卡片" style="width:60px;height:36px"><div class="cursor-pointer !w-[68px] !h-[36px]">切换</div></div>';
+        document.querySelector('.grid').before(tabs);
+    } else if (view === 'streams') {
+        root.innerHTML='<main><button class="semi-button-primary" id="play">播放</button><div class="mb-10 mt-[30px] flex w-full flex-wrap items-center gap-2" style="display:flex;gap:20px;margin:30px 0"><button class="!box-border !h-9 !px-6" id="version-1" onclick="counts.version++"><span class="semi-button-content">1080P</span></button><button class="!box-border !h-9 !px-6" id="version-2"><span class="semi-button-content">HDR</span></button></div><div style="display:flex;gap:30px"><div class="relative z-10" id="subtitle-source"><div class="flex shrink-0 items-center justify-center gap-1 relative cursor-pointer" id="subtitle-trigger" style="width:160px;height:45px"><span class="flex shrink-0 text-base leading-base">字幕</span><svg width="12" height="12"></svg></div></div><div class="relative z-10"><div class="flex shrink-0 items-center justify-center gap-1" id="audio-trigger" style="width:160px;height:45px"><span class="flex shrink-0 text-base leading-base">音轨</span><svg width="12" height="12"></svg></div></div></div></main>';
+        document.querySelector('#subtitle-source').addEventListener('mouseover',()=>{
+            if(document.querySelector('#subtitle-panel'))return;
+            const panel=document.createElement('div');panel.id='subtitle-panel';panel.className='fixed cursor-default p-2 max-h-[360px] w-[360px]';panel.style.cssText='position:fixed;top:280px;left:250px;width:360px;background:#345;padding:12px;z-index:500';
+            panel.innerHTML='<div class="box-border cursor-pointer px-3 rounded-[6px]" id="subtitle-option" style="height:50px"><div class="flex size-full items-center" onclick="counts.subtitle++">简体中文</div><span class="cursor-pointer">字幕详情</span></div>';
+            panel.addEventListener('mouseleave',()=>setTimeout(()=>panel.remove(),120));root.append(panel);
+        });
+    } else if (view === 'people') {
+        root.innerHTML='<main><button class="semi-button-primary" id="play">播放</button><div class="text-justify text-[15px] leading-[23px]" id="synopsis" style="margin:40px 0;width:500px"><p>完整的一段剧情简介</p><a data-testid="more-button"><div class="cursor-pointer" onclick="counts.synopsis++">展开</div></a></div><div class="media-row"><div id="actor" class="group w-[120px] h-[145px]" style="width:120px;height:145px"><a href="/v/person/actor" onclick="event.preventDefault();counts.actor++"><span>演员照片</span><span>演员姓名</span></a></div></div></main>';
+    } else if (view === 'empty') {
+        root.innerHTML='<nav><a class="group h-10" id="nav-home" href="/v/">首页</a></nav><main><div class="trim-ui__empty--root"><p>加载失败</p><span class="cursor-pointer underline" id="retry">点击重试</span></div></main>';
+    } else if (view === 'login') {
+        root.innerHTML='<main><input id="username" placeholder="用户名"><input id="password" type="password"><button id="login">登录</button></main>';
+    } else if (view === 'native-player' || view === 'native-player-grouped' || view === 'native-player-settings' || view === 'native-player-stress' || view === 'native-player-speed-controlled' || view === 'native-player-controlled') {
+        const controlledAll = view === 'native-player-controlled';
+        const groupedEpisodes = view === 'native-player-grouped';
+        const stress = view === 'native-player-stress' || controlledAll;
+        const controlledSpeed = view === 'native-player-speed-controlled' || controlledAll;
+        window.speedFixture = controlledSpeed ? { events: [] } : null;
+        const realSettings = view === 'native-player-settings' || stress;
+        window.stressFixture=stress?{mountDelay:controlledAll?0:55,pageDelay:controlledAll?0:55,closeDelay:140,pageGeneration:0,timers:new Set(),events:[],persistentSettings:controlledAll,persistentPopovers:controlledAll,selectedQuality:controlledAll?'自动':undefined}:null;
+        if(realSettings) window.settingsFixture={autoplay:true,ratio:'默认',audio:0,advanced:[false,false],pages:[],entries:{skip:0,ratio:0,audio:0,advanced:0},selections:{ratio:0,audio:0,advanced:0},autoplayClicks:0,skipSaves:0,closeDelay:180};
+        window.counts.playerEpisode = 0;
+        window.counts.playerEpisodeIds = [];
+        window.counts.playerRangeClicks = [];
+        window.counts.playerSubtitle = 0;
+        window.counts.playerAudio = 0;
+        window.counts.playerAdvanced = 0;
+        window.counts.playerQuality = 0;
+        window.counts.playerQualityResolution = 0;
+        window.counts.playerSpeed = 0;
+        window.counts.playerSpeedOutside = 0;
+        window.skipFixture = {
+            scope:'fixture-series-season-2', skip_opening:30, skip_ending:60,
+            currentTime:125, remainingTime:175, saves:[], focusEvents:[],
+        };
+        root.innerHTML='<div class="trim-mc__video-player--root xgplayer" id="original-player" style="position:fixed;inset:0"><xg-bar class="xg-top-bar" style="position:fixed;top:20px;left:20px">原始剧集 · 第16集</xg-bar><video id="video" title="原始剧集 · 第16集" preload="auto" muted src="/demo.mp4"></video><xg-right-grid style="position:fixed;left:200px;bottom:100px;height:50px;display:flex;gap:30px"><div class="plugin-placeholder" data-index="3"><div id="settings-trigger" class="flex h-full items-center justify-center" style="width:100px;height:45px"><button><svg width="20" height="20"></svg></button></div></div><div class="plugin-placeholder" data-index="4"><div id="native-subtitle-trigger" class="flex h-full items-center justify-center" style="width:100px;height:45px"><button><svg width="20" height="20"></svg></button></div></div><div class="plugin-placeholder" data-index="5"><div id="quality-trigger" class="flex h-full items-center justify-center" style="width:100px;height:45px"><span>1080P</span></div></div><div class="plugin-placeholder" data-index="6"><div id="playlist-trigger" class="flex h-full items-center justify-center" style="width:120px;height:45px"><div class="flex h-full items-center gap-4"><span class="text-lg leading-lg">选集</span></div></div></div><div class="plugin-placeholder" data-index="7"><div class="relative flex h-full items-center gap-4"><div id="native-speed-trigger" class="flex h-full items-center" aria-haspopup="true" data-popupid="native-speed-popup" tabindex="0" style="width:100px;height:45px"><span class="cursor-pointer text-lg leading-lg">倍速</span></div></div></div></xg-right-grid></div>';
+        const originalPlayer = document.querySelector('#original-player');
+        if(realSettings) originalPlayer.querySelector('#settings-trigger').dataset.popupid='real-settings-popup';
+        if(stress)originalPlayer.querySelector('#quality-trigger').dataset.popupid='stress-quality-popup';
+        let triggers = Array.from(originalPlayer.querySelectorAll('.plugin-placeholder > div'));
+        let closeTimer;
+        let mountTimer;
+        let pendingPopover;
+        let currentIndex;
+        let retainedSpeed;
+        const retainedPanels=new Map();
+        // Only the verified module receives both persistent settings and poppers.
+        // Legacy fixtures retain the unknown-version hover fallback.
+        const persistentPopover=()=>currentIndex!==undefined && currentIndex!=='7'
+            && stress && Boolean(window.stressFixture.persistentPopovers??window.stressFixture.persistentSettings);
+        let currentEpisode = groupedEpisodes ? 30 : 8;
+        let activeEpisodeGroup = 0;
+        const close = () => {
+            clearTimeout(mountTimer);pendingPopover=null;
+            const popover=document.querySelector('#original-popover');
+            if(stress&&window.stressFixture.remountNativeTriggersOnClose&&popover?.hasAttribute('data-fntv-player-outgoing')) {
+                for(const trigger of triggers) {
+                    const replacement=trigger.cloneNode(true);
+                    for(const element of [replacement,...replacement.querySelectorAll('*')]) {
+                        for(const attribute of Array.from(element.attributes))if(attribute.name.startsWith('data-fntv-'))element.removeAttribute(attribute.name);
+                    }
+                    trigger.replaceWith(replacement);
+                }
+                triggers=Array.from(originalPlayer.querySelectorAll('.plugin-placeholder > div'));
+                window.stressFixture.events.push({kind:'native-triggers-remounted',at:performance.now()});
+            }
+            if(stress&&popover)window.stressFixture.events.push({kind:controlledAll?'hide':'unmount',index:currentIndex,at:performance.now()});
+            if(controlledAll&&popover) {
+                retainedPanels.set(currentIndex,popover);
+                popover.id='retained-native-'+currentIndex;
+                popover.style.display='none';
+            } else if(stress&&popover&&window.stressFixture.retainClosedAria) {
+                popover.id='stress-retained-'+window.stressFixture.events.length;
+                popover.dataset.stressRetainedSource='true';
+                popover.setAttribute('aria-hidden','true');
+                popover.style.visibility='hidden';
+            } else if(controlledSpeed&&currentIndex==='7'&&popover) {
+                retainedSpeed=popover;
+                popover.id='retained-speed-popover';
+                popover.style.display='none';
+            } else (popover?.closest('[data-stress-source-portal]')??popover)?.remove();
+            currentIndex=undefined;
+        };
+        if(stress)window.stressFixture.closeSource=()=>{
+            if(controlledAll&&(currentIndex==='3'||currentIndex==='5'))return;
+            close();
+        };
+        const open = index => {
+            if (document.querySelector('#original-popover') && currentIndex===index) return;
+            if(stress&&pendingPopover&&currentIndex===index)return;
+            if (realSettings && !controlledAll && document.querySelector('#original-popover')) return;
+            close(); currentIndex=index;
+            const retained=controlledAll?retainedPanels.get(index):null;
+            if(retained?.isConnected) {
+                retained.id='original-popover';
+                retained.style.display='';
+                retained.removeAttribute('data-fntv-player-outgoing');
+                retained.removeAttribute('data-fntv-speed-closing');
+                return;
+            }
+            if(index==='7'&&retainedSpeed?.isConnected) {
+                retainedSpeed.id='original-popover';
+                retainedSpeed.style.display='';
+                retainedSpeed.removeAttribute('data-fntv-player-outgoing');
+                retainedSpeed.removeAttribute('data-fntv-speed-closing');
+                return;
+            }
+            const popover=document.createElement(index==='7'?'ul':'div');popover.id='original-popover';
+            if(realSettings)popover.dataset.fixturePlugin=index;
+            if(index==='7'){popover.setAttribute('role','menu');popover.className='semi-dropdown-menu';}
+            else popover.setAttribute('data-player-popper-content','true');
+            if(index!=='7')popover.className='max-h-[690px]';popover.style.cssText='position:fixed;left:300px;top:250px;width:392px;background:#29405c;z-index:500';
+            if(controlledAll&&index!=='7') {
+                popover.dataset.fntvPlayerNativeSource='1';
+                popover.dataset.fntvPlayerNativeKind=index;
+            }
+            let initializeEpisodeScroll;
+            if(index==='6'&&controlledAll) {
+                renderControlledEpisodesSource(popover);
+            } else if (index==='6' && groupedEpisodes) {
+                popover.innerHTML='<div style="height:100%;width:100%;display:flex;flex-direction:column"><div class="flex h-[50px] w-full items-center justify-between gap-4 box-border p-4" style="height:50px;flex:none;padding:16px"><span class="semi-typography">原始剧集 · 第二季</span></div><div id="native-episode-ranges" style="display:flex;gap:12px;height:22px;flex:none"></div><div class="box-border flex overflow-hidden flex-1 flex-col" style="position:relative;flex:1;min-height:0;width:100%"><div id="native-episode-scroller" class="ms-container size-full" style="position:relative;height:100%;width:100%;overflow-y:auto;overflow-x:hidden"><div id="native-episode-canvas" style="position:relative;height:3240px;width:100%"></div></div></div></div>';
+                const scroller=popover.querySelector('#native-episode-scroller');
+                const canvas=popover.querySelector('#native-episode-canvas');
+                const ranges=popover.querySelector('#native-episode-ranges');
+                const rowCache=new Map();
+                const updateCurrent=()=>{
+                    for(const card of canvas.querySelectorAll('[id^="native-ep-"]')){
+                        const active=Number(card.dataset.episode)===currentEpisode;
+                        card.classList.toggle('cursor-default',active);
+                        card.classList.toggle('cursor-pointer',!active);
+                        card.querySelector('h3').classList.toggle('text-[var(--semi-color-primary)]',active);
+                    }
+                };
+                const renderEpisodes=()=>{
+                    const offset=activeEpisodeGroup*30;
+                    const count=Math.min(30,64-offset);
+                    canvas.style.height=(count*108)+'px';
+                    const first=Math.max(0,Math.floor(scroller.scrollTop/108)-2);
+                    const last=Math.min(count,first+Math.ceil((scroller.clientHeight||300)/108)+5);
+                    const fragment=document.createDocumentFragment();
+                    for(let localIndex=first;localIndex<last;localIndex++){
+                        let row=rowCache.get(localIndex);
+                        if(!row){
+                            row=document.createElement('div');
+                            row.style.cssText='position:absolute;left:0;top:0;height:108px;width:100%;transform:translateY('+(localIndex*108)+'px)';
+                            const card=document.createElement('div');
+                            card.className='flex h-[108px] w-full justify-between gap-3 box-border px-4 py-2 cursor-pointer';
+                            card.style.cssText='height:108px;width:100%;display:flex;box-sizing:border-box';
+                            card.innerHTML=episodeCardContents(0,false);
+                            card.onclick=()=>{
+                                const episode=Number(card.dataset.episode);
+                                if(episode===currentEpisode)return;
+                                counts.playerEpisode++;
+                                counts.playerEpisodeIds.push(card.id);
+                                currentEpisode=episode;
+                                updateCurrent();
+                            };
+                            row.append(card);rowCache.set(localIndex,row);
+                        }
+                        const episode=offset+localIndex+1;
+                        const card=row.firstElementChild;
+                        card.id='native-ep-'+episode;
+                        card.dataset.episode=String(episode);
+                        const title=String(episode).padStart(2,'0')+'. 重逢';
+                        card.querySelector('h3').textContent=title;
+                        card.querySelector('h3').title=title;
+                        fragment.append(row);
+                    }
+                    canvas.replaceChildren(fragment);
+                    updateCurrent();
+                };
+                const updateRanges=()=>{
+                    for(const range of ranges.children)range.classList.toggle('!text-[var(--semi-color-primary)]',Number(range.dataset.group)===activeEpisodeGroup);
+                };
+                for(let group=0;group<3;group++){
+                    const range=document.createElement('div');
+                    range.id='native-range-'+group;
+                    range.className='flex h-[22px] min-w-[78px] items-center justify-center cursor-pointer rounded px-1';
+                    range.dataset.group=String(group);
+                    range.textContent=(group*30+1)+' - '+Math.min(64,(group+1)*30);
+                    range.onclick=()=>{
+                        if(group===activeEpisodeGroup)return;
+                        counts.playerRangeClicks.push(group);
+                        setTimeout(()=>{
+                            activeEpisodeGroup=group;
+                            updateRanges();renderEpisodes();
+                            setTimeout(()=>{scroller.scrollTop=0;renderEpisodes();},35);
+                        },60);
+                    };
+                    ranges.append(range);
+                }
+                updateRanges();
+                scroller.addEventListener('scroll',renderEpisodes);
+                initializeEpisodeScroll=()=>{
+                    renderEpisodes();
+                    scroller.scrollTop=Math.max(0,currentEpisode-1-activeEpisodeGroup*30)*108;
+                    renderEpisodes();
+                };
+            } else if (index==='6') {
+                popover.innerHTML='<div style="height:100%;width:100%;display:flex;flex-direction:column"><div class="flex h-[50px] w-full items-center justify-between gap-4 box-border p-4" style="height:50px;flex:none;padding:16px"><span class="semi-typography">原始剧集 · 第二季</span></div><div class="box-border flex overflow-hidden flex-1 flex-col" style="position:relative;flex:1;min-height:0;width:100%"><div id="native-episode-scroller" class="ms-container size-full" style="position:relative;height:100%;width:100%;overflow-y:auto;overflow-x:hidden"><div id="native-episode-canvas" style="position:relative;height:2592px;width:100%"></div></div></div></div>';
+                const scroller=popover.querySelector('#native-episode-scroller');
+                const canvas=popover.querySelector('#native-episode-canvas');
+                const renderEpisodes=()=>{
+                    const first=Math.max(0,Math.floor(scroller.scrollTop/108)-2);
+                    const last=Math.min(24,first+Math.ceil((scroller.clientHeight||300)/108)+5);
+                    const fragment=document.createDocumentFragment();
+                    for(let episode=first+1;episode<=last;episode++){
+                        const row=document.createElement('div');
+                        row.style.cssText='position:absolute;left:0;top:0;height:108px;width:100%;transform:translateY('+((episode-1)*108)+'px)';
+                        const card=document.createElement('div');
+                        card.id='native-ep-'+episode;
+                        card.className='flex h-[108px] w-full justify-between gap-3 box-border px-4 py-2 '+(episode===currentEpisode?'cursor-default':'cursor-pointer');
+                        card.style.cssText='height:108px;width:100%;display:flex;box-sizing:border-box';
+                        card.innerHTML=episodeCardContents(episode,episode===currentEpisode);
+                        card.onclick=()=>{
+                            if(episode===currentEpisode)return;
+                            counts.playerEpisode++;
+                            counts.playerEpisodeIds.push(card.id);
+                            currentEpisode=episode;
+                            for(const item of canvas.querySelectorAll('[id^="native-ep-"]')){
+                                const active=item.id===card.id;
+                                item.classList.toggle('cursor-default',active);
+                                item.classList.toggle('cursor-pointer',!active);
+                                item.querySelector('h3').classList.toggle('text-[var(--semi-color-primary)]',active);
+                            }
+                        };
+                        row.append(card);fragment.append(row);
+                    }
+                    canvas.replaceChildren(fragment);
+                };
+                scroller.addEventListener('scroll',renderEpisodes);
+                initializeEpisodeScroll=()=>{scroller.scrollTop=(currentEpisode-1)*108;renderEpisodes();};
+            } else if (index==='4' && stress) {
+                if(controlledAll)renderPersistentSubtitleSource(popover);
+                else renderStressSubtitleSource(popover);
+            } else if (index==='4') {
+                popover.innerHTML='<div id="native-subtitle-row" class="box-border cursor-pointer px-3 rounded-[6px]" style="height:60px"><div class="flex size-full items-center" id="native-subtitle-inner">简体中文</div><span>字幕元数据</span></div>';
+                popover.querySelector('#native-subtitle-inner').onclick=()=>{counts.playerSubtitle++;};
+            } else if (index==='3' && realSettings) {
+                if(stress&&window.stressFixture.persistentSettings)renderPersistentSettingsSource(popover);
+                else renderRealSettingsSource(popover,'home');
+            } else if (index==='3') {
+                popover.innerHTML='<div id="native-audio-entry" class="group flex items-center justify-between rounded-[6px] cursor-pointer" style="height:50px">音轨</div><div id="native-item-header" class="border-0 border-b border-solid pb-3.5 pl-1.5 pr-2 pt-1.5 cursor-pointer" style="height:50px;margin-top:30px"><div class="flex items-center" id="native-header-inner">高级设置</div></div><div id="native-skip-entry" class="group flex items-center justify-between rounded-[6px] cursor-pointer" style="height:50px;margin-top:20px">跳过片头/片尾</div>';
+                popover.querySelector('#native-skip-entry').onclick=()=>{
+                    const format=seconds=>String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
+                    const parse=value=>{const [minutes,seconds]=value.split(':').map(Number);return minutes*60+seconds;};
+                    const row=kind=>{
+                        const title=kind==='opening'?'片头':'片尾';
+                        const direction=kind==='opening'?'ltr':'rtl';
+                        return '<div id="native-'+kind+'-row" class="flex w-full flex-col">'+
+                            '<div class="flex w-full items-center justify-between"><div class="flex h-7 items-center gap-2.5">'+
+                            '<span class="semi-typography flex shrink-0">'+title+'时长</span><form class="[&_.semi-form-field]:!py-0 [&_.semi-input]:!px-0 [&_.semi-input]:!text-center">'+
+                            '<div class="semi-form-field"><div class="semi-input-wrapper trim-ui__player--skip-time-input !w-[50px]">'+
+                            '<input id="native-'+kind+'-time" class="semi-input" name="time" type="time" min="00:00" max="10:00" aria-label="'+title+'时长"></div></div></form></div>'+
+                            '<span id="native-'+kind+'-current" class="flex shrink-0 select-none items-center gap-1 cursor-pointer text-xs font-[600] leading-xs">设为'+(kind==='opening'?'当前已播放':'当前剩余')+'时长</span></div>'+
+                            '<div class="my-1 flex h-5 w-full items-center"><span data-slot="slider" data-orientation="horizontal" dir="'+direction+'">'+
+                            '<span data-slot="slider-track"><span data-slot="slider-range"></span></span><span id="native-'+kind+'-slider" data-slot="slider-thumb" role="slider" tabindex="0" aria-label="'+title+'滑块" aria-valuemin="0" aria-valuemax="600"></span></span></div>'+
+                            '<div class="flex w-full items-center justify-between"><span class="semi-typography">'+(kind==='opening'?'开头':'10 分钟')+'</span><span class="semi-typography">'+(kind==='opening'?'10 分钟':'结尾')+'</span></div></div>';
+                    };
+                    popover.innerHTML='<div id="native-skip-panel" class="flex min-h-[270px] flex-col gap-2"><div class="border-0 border-b border-solid pb-3.5 pl-1.5 pr-2 pt-1.5"><div class="flex items-center"><div class="flex w-full items-center justify-between"><div class="flex flex-col gap-1"><p class="semi-typography !text-lg !leading-lg">跳过片头/片尾</p><p id="native-skip-scope" class="semi-typography">应用于 原始剧集 · 第 2 季</p></div><button id="native-skip-reset" class="semi-button !rounded-full">重置</button></div></div></div><div class="group flex items-center justify-between rounded-[6px] py-1.5 pl-3 pr-2"><div class="flex-1"><div class="flex items-center justify-between text-base leading-base"><div class="flex w-full flex-col gap-8">'+row('opening')+row('ending')+'</div></div></div></div></div>';
+                    const state=window.skipFixture;
+                    state.confirmedSkip??={opening:state.skip_opening,ending:state.skip_ending};
+                    const update=()=>{
+                        for(const kind of ['opening','ending']){
+                            popover.querySelector('#native-'+kind+'-time').value=format(state['skip_'+kind]);
+                            popover.querySelector('#native-'+kind+'-slider').setAttribute('aria-valuenow',String(state['skip_'+kind]));
+                        }
+                        popover.querySelector('#native-skip-reset').disabled=state.skip_opening===0&&state.skip_ending===0;
+                    };
+                    const save=(kind,seconds,source)=>{
+                        if(!Number.isFinite(seconds)||seconds<0||seconds>600)return;
+                        if(state.confirmedSkip[kind]===seconds)return;
+                        state['skip_'+kind]=seconds;
+                        state.saves.push({scope:state.scope,skip_opening:state.skip_opening,skip_ending:state.skip_ending,source});
+                        update();
+                        setTimeout(()=>{
+                            const toast=document.createElement('div');toast.setAttribute('role','alert');
+                            const failed=state.nextSaveError;state.nextSaveError=false;
+                            if(!failed)state.confirmedSkip[kind]=seconds;
+                            toast.className='semi-toast '+(failed?'semi-toast-error':'semi-toast-success');
+                            toast.textContent=failed?'保存失败':'设置成功';
+                            document.body.append(toast);setTimeout(()=>toast.remove(),80);
+                        },20);
+                    };
+                    for(const kind of ['opening','ending']){
+                        const input=popover.querySelector('#native-'+kind+'-time');
+                        input.addEventListener('focusin',()=>state.focusEvents.push(kind+'-focusin'));
+                        input.addEventListener('blur',()=>state.focusEvents.push(kind+'-blur'));
+                        input.addEventListener('focusout',event=>save(kind,parse(event.target.value||'00:00'),kind+'-blur'));
+                        popover.querySelector('#native-'+kind+'-current').onclick=()=>save(kind,kind==='opening'?state.currentTime:state.remainingTime,kind+'-current');
+                        const slider=popover.querySelector('#native-'+kind+'-slider');
+                        slider.addEventListener('keydown',event=>{
+                            if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
+                            const step=(event.key==='ArrowRight'?1:-1)*(kind==='ending'?-1:1);
+                            save(kind,Math.max(0,Math.min(600,state['skip_'+kind]+step)),kind+'-slider');
+                            event.preventDefault();
+                        });
+                    }
+                    window.replaceSkipInputFixture=kind=>{
+                        const previous=popover.querySelector('#native-'+kind+'-time');
+                        const replacement=previous.cloneNode(true);
+                        replacement.value=previous.value;
+                        replacement.addEventListener('focusout',event=>save(kind,parse(event.target.value||'00:00'),kind+'-blur'));
+                        previous.replaceWith(replacement);
+                    };
+                    popover.querySelector('#native-skip-reset').onclick=()=>{
+                        if(state.skip_opening===0&&state.skip_ending===0)return;
+                        state.skip_opening=0;state.skip_ending=0;
+                        state.confirmedSkip={opening:0,ending:0};
+                        state.saves.push({scope:state.scope,skip_opening:0,skip_ending:0,source:'reset-all'});
+                        update();
+                    };
+                    update();
+                };
+                popover.querySelector('#native-audio-entry').onclick=()=>{
+                    popover.innerHTML='<div id="native-audio-choice" class="cursor-pointer" style="height:50px">国语</div>';
+                    popover.querySelector('#native-audio-choice').onclick=()=>{counts.playerAudio++;};
+                };
+                popover.querySelector('#native-header-inner').onclick=()=>{
+                    counts.playerAdvanced++;
+                    const modal=document.createElement('div');
+                    modal.id='native-advanced-modal';
+                    modal.className='trim-ui__player-modal-container';
+                    modal.style.cssText='position:fixed;inset:140px 220px;background:#243041;padding:30px;z-index:100';
+                    modal.innerHTML='<h2>高级设置</h2><button id="native-modal-close">关闭</button><button id="native-modal-option">原始高级选项</button>';
+                    modal.querySelector('#native-modal-close').onclick=()=>modal.remove();
+                    originalPlayer.append(modal);
+                };
+            } else if (index==='7') {
+                for(const value of [2,1.75,1.5,1.25,1,0.75,0.5]) {
+                    const row=document.createElement('li');row.id='native-speed-'+String(value).replace('.','-');
+                    row.className='semi-dropdown-item';row.setAttribute('role','menuitem');row.tabIndex=-1;
+                    row.dataset.speedValue=String(value);
+                    row.innerHTML='<div class="flex w-full items-center justify-between text-base"><div>'+(value===1?'1.0':String(value))+'x</div>'+(value===document.querySelector('video').playbackRate?'<svg data-fixture-speed-check width="24" height="24"></svg>':'')+'</div>';
+                    row.onclick=()=>{
+                        counts.playerSpeed++;
+                        document.querySelector('video').playbackRate=value;
+                        if(controlledSpeed) {
+                            speedFixture.events.push({kind:'select',value,at:performance.now()});
+                            for(const checked of popover.querySelectorAll('[data-fixture-speed-check]'))checked.remove();
+                            row.firstElementChild.insertAdjacentHTML('beforeend','<svg data-fixture-speed-check width="24" height="24"></svg>');
+                        } else close();
+                    };
+                    popover.append(row);
+                }
+            } else if (index==='5' && stress) {
+                if(controlledAll)renderPersistentQualitySource(popover);
+                else renderStressQualitySource(popover);
+            } else if (index==='5') {
+                popover.innerHTML='<div id="native-quality-choice" class="cursor-pointer" style="height:50px">原画</div>';
+                popover.querySelector('#native-quality-choice').onclick=()=>{counts.playerQuality++;};
+            }
+            const mountPopover=()=>{
+                pendingPopover=null;
+                if(!originalPlayer.isConnected)return;
+                const shellDelay=stress?(index==='7'?window.stressFixture.emptySpeedDelay:window.stressFixture.emptyShellDelay)||0:0;
+                const contents=shellDelay?document.createDocumentFragment():null;
+                if(contents) {
+                    while(popover.firstChild)contents.append(popover.firstChild);
+                    popover.dataset.fixtureEmpty='true';popover.style.minHeight='120px';
+                    if(index!=='7')popover.innerHTML='<div class="ms-container"><div class="ms-track-box ms-theme-light"></div></div>';
+                    window.stressFixture.events.push({kind:'empty',index,at:performance.now()});
+                }
+                const speedWrapperDelay=stress&&index==='7'?window.stressFixture.speedWrapperShowDelay||0:0;
+                let mountContent=popover;
+                let speedWrapper;
+                if(speedWrapperDelay) {
+                    speedWrapper=document.createElement('div');
+                    speedWrapper.className='semi-dropdown-wrapper';
+                    speedWrapper.style.cssText='position:fixed;left:420px;top:60px;width:220px;opacity:0;pointer-events:none';
+                    speedWrapper.append(popover);
+                    mountContent=speedWrapper;
+                }
+                if(stress&&(window.stressFixture.wrapPortals||speedWrapperDelay)) {
+                    const portal=document.createElement('div');portal.className='semi-portal-inner';portal.dataset.stressSourcePortal='true';
+                    portal.append(mountContent);originalPlayer.append(portal);
+                } else originalPlayer.append(mountContent);
+                if(speedWrapper) {
+                    const timer=setTimeout(()=>{
+                        if(!popover.isConnected||popover.getAttribute('aria-hidden')==='true')return;
+                        window.stressFixture.events.push({kind:'speed-before-show',index,at:performance.now(),speedLayoutMarked:popover.hasAttribute('data-fntv-player-speed'),wrapperLayoutMarked:speedWrapper.hasAttribute('data-fntv-speed-wrapper'),rowOrderChanged:Array.from(popover.children).some(row=>row.style.order!=='')});
+                        speedWrapper.classList.add('semi-dropdown-wrapper-show');
+                        speedWrapper.style.opacity='1';
+                        speedWrapper.style.pointerEvents='auto';
+                        window.stressFixture.events.push({kind:'speed-shown',index,at:performance.now()});
+                    },speedWrapperDelay);
+                    window.stressFixture.timers.add(timer);
+                }
+                if(contents) {
+                    const timer=setTimeout(()=>{
+                        if(!popover.isConnected||popover.getAttribute('aria-hidden')==='true')return;
+                        popover.replaceChildren(contents);popover.dataset.fixtureEmpty='false';popover.style.minHeight='';initializeEpisodeScroll?.();
+                        window.stressFixture.events.push({kind:'fill',index,at:performance.now()});
+                    },shellDelay);
+                    window.stressFixture.timers.add(timer);
+                } else initializeEpisodeScroll?.();
+                if(stress)window.stressFixture.events.push({kind:'mount',index,at:performance.now()});
+            };
+            if(stress) {
+                pendingPopover=popover;
+                window.stressFixture.events.push({kind:'request',index,at:performance.now()});
+                mountTimer=setTimeout(mountPopover,window.stressFixture.mountDelay);
+            } else mountPopover();
+        };
+        const speedAdapter = controlledSpeed ? originalPlayer.querySelector('.plugin-placeholder[data-index="7"] > div') : null;
+        const changeSpeedVisibility = event => {
+            if(typeof event.detail !== 'boolean')return;
+            clearTimeout(closeTimer);
+            speedFixture.events.push({kind:'visibility',visible:event.detail,at:performance.now()});
+            if(event.detail)open('7');
+            else if(currentIndex==='7')close();
+        };
+        if(speedAdapter) {
+            speedAdapter.dataset.fntvSpeedNativeAdapter='1';
+            speedAdapter.addEventListener('fntv-speed-visibility',changeSpeedVisibility);
+        }
+        const changePanelVisibility=event=>{
+            if(!controlledAll||typeof event.detail!=='boolean')return;
+            const trigger=triggers.find(node=>node===event.target);
+            const index=trigger?.parentElement.dataset.index??event.target.dataset.fntvPlayerNativeKind;
+            if(!index||index==='7')return;
+            if(!trigger&&event.target!==retainedPanels.get(index)&&event.target!==document.querySelector('#original-popover'))return;
+            clearTimeout(closeTimer);
+            window.stressFixture.events.push({kind:'visibility',index,visible:event.detail,at:performance.now()});
+            if(event.detail)open(index);
+            else if(currentIndex===index)close();
+        };
+        if(controlledAll) {
+            for(const trigger of triggers.filter(node=>node.parentElement.dataset.index!=='7'))trigger.dataset.fntvPlayerNativeAdapter='1';
+            document.addEventListener('fntv-player-visibility',changePanelVisibility,true);
+        }
+        const hover = event => {
+            if(controlledAll)return;
+            const trigger=triggers.find(element=>element.contains(event.target));
+            if(controlledSpeed && (currentIndex==='7' || trigger===speedAdapter))return;
+            if (realSettings && trigger && document.querySelector('#original-popover') && currentIndex!==trigger.parentElement.dataset.index) return;
+            clearTimeout(closeTimer);
+            if (trigger) { open(trigger.parentElement.dataset.index); return; }
+            if (document.querySelector('#original-popover')?.contains(event.target)) return;
+            if (document.querySelector('#native-advanced-modal')?.contains(event.target)) return;
+            if (persistentPopover()) return;
+            const outsideHoverDelay=stress?window.stressFixture.globalOutsideHoverDelay:undefined;
+            if (currentIndex==='7'&&outsideHoverDelay===undefined) return;
+            if(stress&&outsideHoverDelay!==undefined)window.stressFixture.events.push({kind:'outside-hover',index:currentIndex,trusted:event.isTrusted,at:performance.now()});
+            closeTimer=setTimeout(close,outsideHoverDelay??(stress?window.stressFixture.closeDelay:realSettings?window.settingsFixture.closeDelay:50));
+        };
+        const stressLeave=event=>{
+            if(!stress)return;
+            if(persistentPopover())return;
+            const trigger=triggers.find(element=>element.contains(event.target));
+            if(!trigger||trigger.contains(event.relatedTarget))return;
+            if(document.querySelector('#original-popover')?.contains(event.relatedTarget))return;
+            clearTimeout(mountTimer);pendingPopover=null;
+            clearTimeout(closeTimer);closeTimer=setTimeout(close,window.stressFixture.closeDelay);
+        };
+        const speedLeave=event=>{
+            if(controlledSpeed)return;
+            if(currentIndex!=='7')return;
+            if(!document.querySelector('#native-speed-trigger')?.contains(event.target)
+                &&!document.querySelector('#original-popover')?.contains(event.target))return;
+            if(document.querySelector('#original-popover')?.contains(event.relatedTarget))return;
+            counts.playerSpeedOutside++;
+            closeTimer=setTimeout(close,50);
+        };
+        const clickAway=event=>{
+            if(!persistentPopover())return;
+            const popover=document.querySelector('#original-popover');
+            if(!popover)return;
+            if(triggers.some(element=>element.contains(event.target)))return;
+            if(popover.contains(event.target))return;
+            close();
+        };
+        const windowLeave=event=>{
+            if(controlledAll)return;
+            if(persistentPopover()&&(event.clientX<=0||event.clientY<=0||event.clientX>=innerWidth||event.clientY>=innerHeight))close();
+        };
+        document.addEventListener('mouseover',hover);
+        document.addEventListener('mouseout',speedLeave);
+        document.addEventListener('click',clickAway);
+        document.addEventListener('mouseleave',windowLeave);
+        if(stress)document.addEventListener('mouseout',stressLeave);
+        window.clearPlayerFixture=()=>{
+            document.removeEventListener('fntv-player-visibility',changePanelVisibility,true);
+            speedAdapter?.removeEventListener('fntv-speed-visibility',changeSpeedVisibility);
+            document.removeEventListener('mouseover',hover);
+            document.removeEventListener('mouseout',speedLeave);
+            document.removeEventListener('mouseout',stressLeave);
+            document.removeEventListener('click',clickAway);
+            document.removeEventListener('mouseleave',windowLeave);
+            clearTimeout(closeTimer);
+            clearTimeout(mountTimer);
+            if(stress)for(const timer of window.stressFixture?.timers??[])clearTimeout(timer);
+        };
+    } else if (view === 'player') {
+        root.innerHTML='<video id="video" title="HTML 播放验证" preload="auto" muted src="/demo.mp4"></video><div class="player-buttons"><button id="player-back">返回详情</button><button id="subtitle" aria-label="字幕">字幕</button><button id="audio" aria-label="音轨">音轨</button></div>';
+        document.querySelector('#player-back').onclick=()=>openRoute('/v/movie/a','detail');
+    }
+};
+window.addEventListener('popstate',()=>mount(location.pathname.startsWith('/v/movie/')?'detail':'home'));
+mount('home');
+</script></body></html>

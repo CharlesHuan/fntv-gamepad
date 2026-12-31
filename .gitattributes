@@ -1,0 +1,7 @@
+* text=auto
+resource/portable/*.cmd text eol=crlf
+*.mp4 binary
+*.icns binary
+*.ico binary
+*.webp binary
+*.png binary
